@@ -1,0 +1,15 @@
+[package]
+name = "corememo-arcade"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "CoreMemoEmulator arcade core (CPS-1 / Cadillacs and Dinosaurs)"
+
+[dependencies]
+corememo-core = { workspace = true }
+r68k = "0.2"
+z80 = "2.0"
+zip = { version = "2", default-features = false, features = ["deflate"] }

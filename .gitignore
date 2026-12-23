@@ -1,0 +1,48 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Android / Gradle
+apps/android/.gradle/
+apps/android/local.properties
+apps/android/build/
+apps/android/app/build/
+apps/android/captures/
+apps/android/.idea/
+apps/android/*.iml
+apps/android/app/*.iml
+apps/android/app/release/
+apps/android/app/debug/
+apps/android/app/libs/*.aar
+apps/android/app/src/main/jniLibs/**/*.so
+
+# iOS / Xcode
+apps/ios/**/xcuserdata/
+apps/ios/**/*.xcworkspace/xcuserdata/
+apps/ios/build/
+apps/ios/Pods/
+apps/ios/DerivedData/
+apps/ios/CoreMemoEmulator.xcodeproj/
+*.xcuserstate
+
+# Windows / Linux 桌面
+apps/windows/build/
+apps/desktop/target/
+apps/linux/build/
+
+# IDE / 编辑器
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# 日志与临时文件
+*.log
+*.tmp
+
+*.apk
+*.exe
+*.zip
+.workbuddy

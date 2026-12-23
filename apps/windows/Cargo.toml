@@ -1,0 +1,30 @@
+[package]
+name = "corememo-windows"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+description = "CoreMemoEmulator Windows 桌面前端（Win32 / GDI / waveOut / XInput）"
+
+[[bin]]
+name = "CoreMemoEmulator"
+path = "src/main.rs"
+
+[dependencies]
+corememo-core = { workspace = true }
+corememo-fc = { workspace = true }
+corememo-arcade = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+ureq = "3.6"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

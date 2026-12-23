@@ -1,0 +1,19 @@
+[package]
+name = "corememo-ffi"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[lib]
+name = "corememo"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+corememo-core.workspace = true
+corememo-fc.workspace = true
+corememo-arcade.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21", default-features = false }

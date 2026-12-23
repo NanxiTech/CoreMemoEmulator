@@ -1,0 +1,32 @@
+# XcodeGen 工程描述（占位）。
+# 在 macOS 上运行 `xcodegen generate` 生成 CoreMemoEmulator.xcodeproj。
+# 链接前需先按 README 构建 libcorememo.a（或 CoreMemoEmulator.xcframework）并调整 LIBRARY_SEARCH_PATHS。
+name: CoreMemoEmulator
+options:
+  bundleIdPrefix: com.corememo
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+targets:
+  CoreMemoEmulator:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.corememo.app
+        PRODUCT_NAME: CoreMemoEmulator
+        INFOPLIST_KEY_CFBundleDisplayName: 核忆模拟器
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/CoreMemoEmulator-Bridging-Header.h
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/../../target/aarch64-apple-ios/release"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lcorememo"

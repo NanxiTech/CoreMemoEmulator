@@ -1,0 +1,12 @@
+[package]
+name = "corememo-fc"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+corememo-core.workspace = true
+
+[dev-dependencies]

@@ -1,0 +1,15 @@
+[package]
+name = "corememo-linux"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+description = "CoreMemoEmulator Linux 桌面前端（占位，规划中）"
+
+[[bin]]
+name = "corememo-linux"
+path = "src/main.rs"
+
+[dependencies]
+corememo-core = { workspace = true }

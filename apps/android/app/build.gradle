@@ -1,0 +1,64 @@
+// CoreMemoEmulator Android 应用模块
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.corememo.app'
+    compileSdk 33
+    buildToolsVersion '30.0.3'
+
+    defaultConfig {
+        applicationId 'com.corememo.app'
+        minSdk 21
+        targetSdk 33
+        versionCode 1
+        versionName '0.1.0'
+
+        ndk {
+            // 与 scripts/build-android.sh 生成的 jniLibs 保持一致
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+        }
+    }
+
+    // 手机 / 平板版（mobile）与 Android TV 版（tv）共用同一套代码，
+    // 通过 src/tv 源集覆盖清单（Leanback、Banner、横屏）与资源（is_tv、应用名）。
+    flavorDimensions 'edition'
+    productFlavors {
+        mobile {
+            dimension 'edition'
+        }
+        tv {
+            dimension 'edition'
+            applicationIdSuffix '.tv'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    sourceSets {
+        main {
+            // Rust 产物由 scripts/build-android.sh 复制到 app/src/main/jniLibs/<abi>/libcorememo.so
+            jniLibs.srcDirs = ['src/main/jniLibs']
+        }
+    }
+}
+
+dependencies {
+    // 不依赖 AndroidX / AppCompat：界面全部基于 framework 的 Activity / View，减少构建依赖
+}

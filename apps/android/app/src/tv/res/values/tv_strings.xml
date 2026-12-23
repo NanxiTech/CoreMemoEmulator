@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">核忆模拟器 TV</string>
+    <string name="app_subtitle">CoreMemoEmulator · 多平台模拟器 · FC / NES · 街机</string>
+    <string name="empty_games">还没有游戏\n点击「导入游戏（ROM）」从 U 盘 / 文件中选择 .nes、.zip 等 ROM</string>
+    <!-- Android TV 版本标识：手机 / 平板版为 false，TV 源集覆盖为 true -->
+    <bool name="is_tv">true</bool>
+</resources>
