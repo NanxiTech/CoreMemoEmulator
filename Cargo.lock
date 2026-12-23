@@ -128,11 +128,19 @@ dependencies = [
  "corememo-arcade",
  "corememo-core",
  "corememo-fc",
+ "corememo-ps",
  "jni",
 ]
 
 [[package]]
 name = "corememo-linux"
+version = "0.1.0"
+dependencies = [
+ "corememo-core",
+]
+
+[[package]]
+name = "corememo-ps"
 version = "0.1.0"
 dependencies = [
  "corememo-core",
@@ -145,6 +153,7 @@ dependencies = [
  "corememo-arcade",
  "corememo-core",
  "corememo-fc",
+ "corememo-ps",
  "ureq",
  "windows-sys 0.61.2",
 ]

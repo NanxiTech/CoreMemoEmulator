@@ -34,11 +34,11 @@ fn print_version() {
 
 fn print_help() {
     println!(
-        "核忆模拟器 CoreMemoEmulator Windows v{} — FC / NES 模拟器\n\n\
+        "核忆模拟器 CoreMemoEmulator Windows v{} — FC / NES / PS1 / 街机 模拟器\n\n\
 用法：\n  CoreMemoEmulator.exe [选项] [ROM 路径]\n\n\
 选项：\n  --rom <路径>        导入并启动指定 ROM\n  --selftest [rom]    无窗口自检：运行 120 帧并校验渲染 / 音频 / 即时存档往返\n  --version, -V       显示版本与核心注册表\n  --help, -h          显示本帮助\n\n\
 游戏中按键：\n  方向键 / WASD  十字键\n  Z / J          A 键        X / K   B 键\n  C / U          X 键        V / I   Y 键\n  Shift          SELECT      Enter / 空格  START\n  Q / E          L1 / R1     1 / 3   L2 / R2\n  F5 / F8        存档 / 读档（槽位 1；菜单可选 1–3）\n  F9 重置   F10 静音   F11 全屏   F12 HUD   F1 帮助   Esc 返回游戏库\n\n\
-游戏库：\n  ↑/↓ 选择，Enter 启动，O 打开 ROM 文件，F5 刷新；也可把 ROM 文件或文件夹拖进窗口。\n  ROM 与存档位于：文档\\CoreMemoEmulator\\（roms / states / saves）\n\n\
+游戏库：\n  ↑/↓ 选择，Enter 启动，O 打开 ROM 文件，F5 刷新；也可把 ROM 文件或文件夹拖进窗口。\n  PS 支持 .bin / .iso / .img 光盘镜像（SYSTEM.CNF 引导）与 PS-X EXE 自制程序，\n  使用 HLE BIOS（无需真实 BIOS 文件）；PS 存档位于同一 saves 目录。\n  ROM 与存档位于：文档\\CoreMemoEmulator\\（roms / states / saves）\n\n\
 免责声明：\n  本软件仅供学习、研究、开发测试及个人备份等合法非商业用途，不包含、不提供、\n  不分发任何游戏 ROM / BIOS；相关游戏与商标版权归各自权利人所有。\n  完整声明见项目根目录 DISCLAIMER.md 或菜单「帮助 → 免责声明」。",
         env!("CARGO_PKG_VERSION")
     );

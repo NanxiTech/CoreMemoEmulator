@@ -1276,7 +1276,7 @@ impl Ui {
 
     fn open_rom_dialog(&mut self) {
         let picked: Option<PathBuf> = unsafe {
-            let filter = w("FC / NES / 街机 ROM (*.nes;*.unf;*.fds;*.zip)\0*.nes;*.unf;*.fds;*.zip\0所有文件 (*.*)\0*.*\0");
+            let filter = w("FC / NES / PS / 街机 ROM (*.nes;*.unf;*.fds;*.zip;*.bin;*.iso;*.img;*.exe)\0*.nes;*.unf;*.fds;*.zip;*.bin;*.iso;*.img;*.exe\0所有文件 (*.*)\0*.*\0");
             let mut file_buf = vec![0u16; 1024];
             let init_dir = w(&self.paths.roms.to_string_lossy());
             let title = w("选择 ROM 文件");
@@ -1658,7 +1658,7 @@ impl Ui {
             draw_text(
                 hdc,
                 self.fonts.body,
-                "点击「文件 → 打开 ROM 文件…」选择 .nes / 街机 .zip 游戏，或直接把 ROM 文件拖进窗口",
+                "点击「文件 → 打开 ROM 文件…」选择 .nes / 街机 .zip / PS 光盘镜像（.bin/.iso/.img）或 PS-X EXE，或直接把文件拖进窗口",
                 C_MUTED,
                 &mut r1,
                 DT_CENTER | DT_WORDBREAK | DT_NOPREFIX,

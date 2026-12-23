@@ -2,11 +2,11 @@
 
 跨平台多主机模拟器（类「RetroArch」形态）：**Rust 编写可移植的模拟器核心，前端按平台分层**。
 
-- 已支持核心：**FC（Famicom / NES）**、**街机（CPS-1 / QSound）**
+- 已支持核心：**FC（Famicom / NES）**、**PS1（PlayStation）**、**街机（CPS-1 / QSound）**
 - 已支持前端：**Android**（手机 / 平板版 `com.corememo.app` 与 **Android TV 版** `com.corememo.app.tv`：ROM 库、触屏虚拟手柄、多物理手柄、音频、即时存档 / 电池存档、4 人输入与投币）、**Windows** 桌面前端（Win32 原生：游戏库、键盘 / XInput 多手柄、waveOut 音频、全屏、即时存档 / 电池存档、启动时 GitHub 更新检查）
 - 占位骨架：**iOS**（`apps/ios`，SwiftUI + C ABI 桥接示例）、**Linux**（`apps/linux`，仅占位说明）
 
-> 当前版本：v0.1.0（FFI API v1，核心注册表含 FC=1、PS=2、PSP=3、街机=4，其中 PS / PSP 为“即将支持”的注册条目）
+> 当前版本：v0.1.0（FFI API v1，核心注册表含 FC=1、PS=2、PSP=3、街机=4，其中仅 PSP 为“即将支持”的注册条目）
 
 ---
 
@@ -19,6 +19,7 @@ CoreMemoEmulator/
 ├── crates/
 │   ├── corememo-core/             # 统一核心抽象：Core trait、按键位（含 COIN）、错误类型、核心注册表 CORES、存档读写器
 │   ├── corememo-fc/               # FC（NES）核心：6502 CPU、2C02 PPU、APU、Mapper 0/1/2/3/4/5/7/25/119/140、Nes 主机
+│   ├── corememo-ps/               # PS1（PlayStation）核心：MIPS R3000A（COP0）+ GTE（COP2）、GPU（GP0/GP1）、SPU（24 声道 ADPCM）、CD-ROM（ISO9660 / SYSTEM.CNF）、DMA、3 定时器、HLE BIOS
 │   ├── corememo-arcade/           # 街机核心（CPS-1）：68000（r68k）、CPS-1 总线 / 视频 / 精灵卷轴渲染、QSound HLE、4 人输入
 │   └── corememo-ffi/              # FFI 桥接：C ABI（cm_*）+ JNI（com.corememo.app.emu.NativeCore），产物 libcorememo
 │       └── include/corememo.h     # C 头文件（iOS / Linux / 外部 C 前端使用；Windows 前端直接依赖核心 crate）
@@ -40,6 +41,7 @@ CoreMemoEmulator/
 │   ├── build-windows.sh           # 构建 Windows 前端 → CoreMemoEmulator.exe + CoreMemoEmulator-v<版本>-<架构>.exe（target/release 与项目根）
 │   ├── build-android.sh           # 交叉编译 Rust 核心为各 ABI 的 libcorememo.so 并拷贝到 jniLibs
 │   ├── gen_demo_rom.py            # 生成 FC 冒烟测试 ROM（彩色砖块 + 可移动精灵 + 方波音）
+│   ├── gen_demo_psx.py            # 生成 PS 冒烟测试 PS-X EXE / ISO（banner、GP0/GP1 绘制、ADPCM 音、手柄移动精灵）
 │   └── gen_tv_banner.py           # 生成 Android TV 横幅（应用图标 + 点阵字，纯标准库 PNG 编码）
 ├── docs/
 │   └── architecture.md            # 架构与接口说明（核心抽象 / FFI / JNI / 线程与渲染管线）
@@ -57,7 +59,7 @@ CoreMemoEmulator/
 | Android 包 | `com.corememo.app`，模拟器桥接类 `com.corememo.app.emu.NativeCore` | `Java_com_corememo_app_emu_NativeCore_*` |
 | 前端目录 / crate | `apps/<平台>`，Rust 桌面前端包名 `corememo-<平台>` | `apps/windows`（`corememo-windows` → 分发名 `CoreMemoEmulator-v0.1.0-x86_64.exe`，cargo 原始名 `CoreMemoEmulator.exe`）、`apps/linux`（`corememo-linux`）、`apps/ios`、`apps/android` |
 | 用户数据目录 | Windows：`文档\CoreMemoEmulator\{roms,states,saves}`；Android：应用私有 `files/{roms,states,saves}` | `%USERPROFILE%\Documents\CoreMemoEmulator` |
-| 外部依赖边界 | 核心 crate 不依赖 FFI / 平台代码；FFI 只依赖 `corememo-core` 的 `Core` trait | 后续 `corememo-ps`、`corememo-psp` 同构接入 |
+| 外部依赖边界 | 核心 crate 不依赖 FFI / 平台代码；FFI 只依赖 `corememo-core` 的 `Core` trait | 后续 `corememo-psp` 同构接入 |
 | 存档文件 | `<romKey>.slot<N>.state`（即时存档）、`<romKey>.sram`（电池存档） | `demo.slot1.state` |
 
 ---
@@ -79,15 +81,15 @@ CoreMemoEmulator/
              ┌──────────────────┼──────────────────┬──────────────────┐
              ▼                  ▼                  ▼                  ▼
      crates/corememo-fc   crates/corememo-ps  crates/corememo-psp  crates/corememo-arcade
-     CPU/PPU/APU/Mapper    R3000A/GTE/GPU/SPU  Allegrex/GE/Media   68000/CPS-1 视频/QSound HLE
-     （已实现）            （规划中）            （规划中）            （已实现，恐龙快打）
+     CPU/PPU/APU/Mapper   R3000A/GTE/GPU/SPU  Allegrex/GE/Media   68000/CPS-1 视频/QSound HLE
+     （已实现）            （已实现，HLE BIOS） （规划中）            （已实现，恐龙快打）
 ```
 
 - 所有核心实现 `corememo_core::Core`（`Send`），由 `CORES` 静态注册表描述（ID、名称、可用性、扩展名）。
-- 前端从 `CORES` 注册表（经 FFI 或直接依赖）枚举核心，**不硬编码核心列表**（“即将支持”的 PS / PSP 也来自同一注册表）。
+- 前端从 `CORES` 注册表（经 FFI 或直接依赖）枚举核心，**不硬编码核心列表**（“即将支持”的 PSP 也来自同一注册表）。
 - 画面：RGBA8888 帧缓冲（Android 通过 `DirectByteBuffer` 零拷贝到 `Bitmap`；Windows 用 GDI `StretchDIBits` 最近邻整数倍缩放并做 RGBA→BGRA 字节序交换）。
-- 声音：交错立体声 `i16`、48 kHz，由核心在 `run_frame` 中产生，前端 `take_audio` 取走（街机为 QSound HLE 16 声道混音）。
-- 输入：统一的 `u32` 按键位掩码（A/B/X/Y/SELECT/START/方向/L1/R1/L2/R2/L3/R3/GUIDE/COIN），每个玩家一个（`buttons[0..4]` 对应 P1–P4）；街机支持最多 4 人同时游玩，每玩家的 `COIN` 分别映射 COIN1–COIN4（5 键 / 虚拟手柄投币键 / 菜单投币 / 手柄摇杆按下），PS/PSP 可直接复用。
+- 声音：交错立体声 `i16`，由核心在 `run_frame` 中产生，前端 `take_audio` 取走；采样率由核心 `audio_rate()` 提供（FC / 街机 48 kHz，PS 44.1 kHz），前端音频设备按该采样率打开。
+- 输入：统一的 `u32` 按键位掩码（A/B/X/Y/SELECT/START/方向/L1/R1/L2/R2/L3/R3/GUIDE/COIN），每个玩家一个（`buttons[0..4]` 对应 P1–P4）；街机支持最多 4 人同时游玩，每玩家的 `COIN` 分别映射 COIN1–COIN4（5 键 / 虚拟手柄投币键 / 菜单投币 / 手柄摇杆按下）；PS 已复用该掩码（A/B/X/Y 对应 ✕/○/□/△，肩键与摇杆按下对应 L1/R1/L2/R2/L3/R3），PSP 可直接复用。
 
 详见 [docs/architecture.md](docs/architecture.md)。
 
@@ -105,9 +107,23 @@ CoreMemoEmulator/
 | 卡带 / Mapper | NROM(0)、MMC1(1)、UxROM(2)、CNROM(3)、MMC3(4，含 IRQ)、MMC5(5：PRG/CHR 模式、`$5105` 名称表映射、ExRAM 扩展属性、扫描线 IRQ、乘法器)、AxROM(7)、VRC2/VRC4(25：组合译码、CPU 周期 IRQ)、TQROM(119：CHR ROM/RAM 混合)、Jaleco JF-11/14(140)；iNES 与 NES 2.0 头；trainer 跳过；CHR RAM；CHR 截断时按头大小宽松加载补 0；按 PRG hash 精确匹配的 ROM 兼容性补丁（`cart/patches.rs`）；8KB PRG RAM 电池存档（MMC5 为 64KB）；PAL 明确拒绝（`UnsupportedSystem`） |
 | 主机 | `Nes`：2KB RAM、PPU 寄存器镜像、OAM DMA（513/514 周期）、手柄串行读取（$4016 strobe）、NMI 轮询时序（指令最后周期才拉高的 NMI 延迟一条指令响应，避免轮询 `$2002` 被抢先清标志）、即時存档（magic `CMFC`） |
 
-测试：`cargo test --workspace` 共 **82** 个测试（core 3、FC：CPU 16 / APU 7 / Mapper 18 / NES 10、街机 15、FFI C ABI 5、Windows 前端 8），全部通过。
+测试：`cargo test --workspace` 共 **114** 个测试（core 3、FC：CPU 16 / APU 7 / Mapper 18 / NES 10、PS 32、街机 15、FFI C ABI 5、Windows 前端 8），全部通过。
 
-### 3.2 街机核心能力（corememo-arcade）
+### 3.2 PS1（corememo-ps）
+
+| 模块 | 说明 |
+| --- | --- |
+| CPU | MIPS R3000A（MIPS I 指令集，含 LWL/LWR/SWL/SWR、COP0、COP2/GTE 传送指令）；延迟槽、分支/跳转、异常与中断（I_STAT/I_MASK、`SR` IE/IM2）、`SYSCALL`/`BREAK`；每帧 564,480 周期（60 Hz） |
+| COP0 / GTE | COP0（BPC/BDA/JUMP/DCIC/BADVADDR/SR/CAUSE/EPC/PRID=2、`RFE`）；COP2 = GTE（32×32 数据/控制寄存器，RTPS/NCLIP/OP/DPCS/INTPL/MVMVA/NCDS/CDP/NCDT/NCS/NCT/SQR/DCPL/DPCT/AVSZ3/AVSZ4/RTPT/GPF/GPL/NCCT，16 位饱和与 FLAG 寄存器） |
+| GPU | 1MB VRAM（1024×512×16bit），GP0（填充矩形 / 多边形 / 线段 / 精灵 / 纹理页与 CLUT / 绘制区域 / 显示区域 / 遮罩 / 清屏 / 图像传输）与 GP1（复位 / 显示区域 / 显示模式 / DMA 方向 / 显示启停）；纹理 4/8/15bit、半透明、抖动、分辨率 256×240 / 320×240 等；输出 RGBA8888 |
+| SPU | 24 声道 ADPCM 解码 + ADSR 包络、音量/音高/起始地址/循环、512KB SPU RAM、传输地址/数据端口（0x1A6/0x1A8，2 字节步进）、主音量与混响/静音、44.1 kHz 立体声输出（每帧 735 立体声帧） |
+| CD-ROM / 光盘 | 1F801800–1F801803 bank 切换；ISO9660 解析（PVD 扇区 16、根目录、`SYSTEM.CNF` 的 `BOOT = cdrom:\PSX.EXE;1` 自动定位启动可执行文件），支持 `.iso` / `.img` / `.bin` / `.cue`（原始 2352 扇区）；直接载入 PS-X EXE（`.exe` / 带 `PS-X EXE` 头的镜像） |
+| 总线 / DMA / 定时器 | 2MB 主 RAM、1KB scratchpad、BIOS ROM 区、KSEG0/KSEG1 映射、内存控制寄存器；DMA 通道 2（GPU，含链表模式）、3（CD-ROM）、4（SPU）、6（OTC）及 DICR 中断；3 个定时器（dotclock / hblank / sysclk，模式与目标中断）；手柄 SIO（`01 42 00 00 00` → `41 5A lo hi`，低有效按钮字） |
+| HLE BIOS | 不依赖真实 BIOS 镜像：A0 向量（`open`/`lseek`/`read`/`write`/`close`、`putchar`/`puts`/`printf`、`memcpy` 等内存函数、`InitHeap`、`FlushCache`、`exit`）、B0 向量（事件、`InitPAD`/`StartPAD`/`StopPAD`）、C0 向量（`ChangeClearRCnt`）、异常向量 0x80/0x180（中断清 pending、syscall 跳过）；未映射访问与异常风暴保护 |
+| 输入 | 统一按键位映射：A→✕、B→○、X→□、Y→△、方向键、SELECT/START、L1/R1/L2/R2/L3/R3（低有效按钮字）；支持 4 个玩家槽（当前读取 P1） |
+| 存档 | 即时存档 magic `CPS1`（CPU/COP0/GTE、RAM/scratch、GPU、SPU、CD-ROM、定时器、DMA、手柄、IRQ 等全部状态，约 3.6 MB） |
+
+### 3.3 街机核心能力（corememo-arcade）
 
 | 模块 | 说明 |
 | --- | --- |
@@ -152,6 +168,11 @@ cargo build -p corememo-windows --release
 # 无窗口自检：载入 ROM、运行 120 帧、校验渲染 / 音频 / 即时存档往返
 ./target/release/CoreMemoEmulator.exe --selftest target/demo.nes
 
+# 生成 PS 冒烟测试程序（PS-X EXE 与 ISO，含 banner / 绘制 / ADPCM 音频 / 手柄移动精灵）
+python scripts/gen_demo_psx.py target/demo_psx.exe
+python scripts/gen_demo_psx.py target/demo_psx.iso
+./target/release/CoreMemoEmulator.exe --selftest target/demo_psx.iso
+
 # 启动图形界面（可用 python scripts/gen_demo_rom.py target/demo.nes 生成测试 ROM）
 ./target/release/CoreMemoEmulator.exe --rom target/demo.nes
 ```
@@ -159,7 +180,7 @@ cargo build -p corememo-windows --release
 桌面版功能与快捷键（↑/↓ 选择、Enter 启动、O 打开 ROM 文件、拖入文件导入；游戏中方向键 / WASD、Z/J = A、X/K = B、
 Shift = SELECT、Enter = START、5 = 投币（街机，投给当前玩家，菜单「当前玩家」可切换 P1–P4）、F5 存档、F8 读档、F9 重置、F10 静音、F11 全屏、F12 HUD、Esc 返回游戏库；
 XInput 手柄最多 4 个分别控制 P1–P4，左 / 右摇杆按下（L3 / R3）投币且按住不连投）详见 [apps/windows/README.md](apps/windows/README.md)。
-ROM（`.nes` 等 FC ROM 或 `.zip` 街机 ROM）与存档位于 `文档\CoreMemoEmulator\`。exe 内嵌版本资源（版本随 workspace 自动生成），
+ROM（`.nes` 等 FC ROM、`.zip` 街机 ROM、`.iso` / `.bin` / `.img` PS 光盘镜像或 `.exe` PS-X EXE）与存档位于 `文档\CoreMemoEmulator\`。exe 内嵌版本资源（版本随 workspace 自动生成），
 启动时后台请求 GitHub Releases 检查更新（失败回退 `VERSION`），发现新版本在游戏库显示 toast。菜单「帮助」含快捷键、关于 核忆模拟器、免责声明。
 
 ### 4.4 构建 Android
@@ -199,9 +220,12 @@ cd apps/android
 adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
 python scripts/gen_demo_rom.py target/demo.nes     # 生成测试 ROM
 adb push target/demo.nes /sdcard/Download/demo.nes # 之后在应用内点「导入游戏（ROM）」选择它
+python scripts/gen_demo_psx.py target/demo_psx.iso # 生成 PS 测试镜像
+adb push target/demo_psx.iso /sdcard/Download/demo_psx.iso
 ```
 
 真机 / 模拟器上：导入 ROM → 点击列表项进入 → 方向键移动精灵、按住 A 音调升高（验证渲染 / 输入 / 音频）→ 菜单「存档 / 读档 / 重置 / 声音 / 退出」。
+PS1 镜像（`.iso` / `.bin` / `.img`）或 `.exe` 同法导入：`demo_psx.iso` 进入后显示彩带 / 三角形 / 纹理精灵，方向键移动精灵、按住 ✕（A）开关方波音，验证 GPU 绘制、手柄 SIO 与 SPU 输出。
 街机（`.zip`）同法导入后进入：菜单或虚拟手柄「投币」、键盘 `5`、手柄 L3 / R3 投币；菜单「P1–P4」切换当前玩家，多手柄按设备 ID 各自控制对应玩家。
 主界面底部有「关于 核忆模拟器」与「免责声明」入口，游戏内菜单含当前玩家切换与街机投币。
 
@@ -214,7 +238,7 @@ adb push target/demo.nes /sdcard/Download/demo.nes # 之后在应用内点「导
 
 ## 5. 新增核心 / 平台的扩展方式
 
-- **新增核心**：新建 `crates/corememo-ps`（或 `corememo-psp`），实现 `Core` trait 并在 `corememo-core` 的 `CORES` 中把对应条目的 `available` 置为 `true`；在 `corememo-ffi` 的 `Session::create` 与 `apps/windows/src/app.rs` 的 `create_core` 中加入该 ID 的分支（并视需要导出内部状态调试接口）。前端（ROM 匹配、核心列表、扩展名）自动生效。
+- **新增核心**：新建 `crates/corememo-psp`，实现 `Core` trait 并在 `corememo-core` 的 `CORES` 中把对应条目的 `available` 置为 `true`；在 `corememo-ffi` 的 `Session::create` 与 `apps/windows/src/app.rs` 的 `create_core` 中加入该 ID 的分支（并视需要导出内部状态调试接口）。前端（ROM 匹配、核心列表、扩展名）自动生效。
 - **新增前端平台**：Rust 桌面端（如 `apps/windows`、未来 Linux 共享逻辑）可直接依赖 `corememo-core` / 各核心 crate；C / Swift / Kotlin 等外部前端则链接 `libcorememo` 并包含 `crates/corememo-ffi/include/corememo.h`，按「枚举核心 → 创建会话 → 载入 ROM → 循环 run_frame/take_audio/取帧缓冲」接入；所有函数都有 `CM_ERR_*` 错误码，且不会因核心 panic 崩溃。
 
 ## 6. 项目信息与许可

@@ -10,6 +10,7 @@
 use corememo_core::{Core, CoreError, CoreInfo, CORES};
 use corememo_arcade::ArcadeCore;
 use corememo_fc::FcCore;
+use corememo_ps::PsCore;
 use std::os::raw::{c_char, c_int};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -69,6 +70,7 @@ impl Session {
     fn create(core_id: c_int) -> Result<Self, CoreError> {
         let core: Box<dyn Core> = match core_id {
             1 => Box::new(FcCore::new()),
+            2 => Box::new(PsCore::new()),
             4 => Box::new(ArcadeCore::new()),
             other => return Err(CoreError::UnsupportedCore(other)),
         };

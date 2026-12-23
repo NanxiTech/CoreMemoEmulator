@@ -50,9 +50,11 @@ fn registry_is_exposed_over_c_abi() {
 
     let ps = unsafe { &*cm_core_find(2) };
     assert_eq!(ps.id, 2);
-    assert_eq!(ps.available, 0);
+    assert_eq!(ps.available, 1);
+    assert_eq!(cm_str_to_string(&ps.short_name), "PS");
     let psp = unsafe { &*cm_core_find(3) };
     assert_eq!(psp.family, 3);
+    assert_eq!(psp.available, 0);
 
     assert!(cm_core_info(99).is_null());
     assert!(cm_core_find(42).is_null());
@@ -89,8 +91,11 @@ fn core_info_text_writes_nul_terminated_utf8() {
 fn session_lifecycle_and_frame_output() {
     let s = cm_session_create(1);
     assert!(!s.is_null());
-    // 未实现的 PS 核心无法创建
-    assert!(cm_session_create(2).is_null());
+    // PS 核心已实现，可以创建会话；未实现的 PSP 核心无法创建
+    let ps_session = cm_session_create(2);
+    assert!(!ps_session.is_null());
+    unsafe { cm_session_destroy(ps_session) };
+    assert!(cm_session_create(3).is_null());
 
     let rom = minimal_rom();
     assert_eq!(unsafe { cm_load_rom(s, rom.as_ptr(), rom.len()) }, CM_OK);

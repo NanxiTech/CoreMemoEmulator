@@ -114,7 +114,7 @@ class MainActivity : Activity() {
                 "\n· Android TV：◆ 遥控器 / 手柄方向键移动焦点，OK / A 确认；游戏中按 MENU 或手柄 MODE 键开关菜单\n" +
                     "· 游戏列表上按 DEL / 手柄 Y 键可删除所选游戏"
             } else ""
-            text = "提示：\n· 支持 .nes 等 FC（NES 2.0）ROM，自动匹配 Mapper 0/1/2/3/4/7\n· 支持街机 .zip（CPS-1 恐龙快打），最多 4 人：多手柄分别控制 P1–P4，菜单可切换当前玩家\n· 投币：键盘 5 / 虚拟手柄「投币」/ 菜单「投币」/ 手柄按下摇杆（L3 / R3），投给当前玩家\n· 支持蓝牙 / USB 物理手柄（十字键、摇杆、A/B/X/Y、SELECT/START）与触屏虚拟手柄\n· 支持即时存档（3 个存档位）与卡带电池存档自动保存$tvHint"
+            text = "提示：\n· 支持 .nes 等 FC（NES 2.0）ROM，自动匹配 Mapper 0/1/2/3/4/7\n· 支持 PS1 光盘镜像（.iso / .bin / .img，SYSTEM.CNF 引导）与 PS-X EXE 自制程序（HLE BIOS，无需 BIOS 文件）\n· 支持街机 .zip（CPS-1 恐龙快打），最多 4 人：多手柄分别控制 P1–P4，菜单可切换当前玩家\n· 投币：键盘 5 / 虚拟手柄「投币」/ 菜单「投币」/ 手柄按下摇杆（L3 / R3），投给当前玩家\n· 支持蓝牙 / USB 物理手柄（十字键、摇杆、A/B/X/Y、SELECT/START）与触屏虚拟手柄\n· 支持即时存档（3 个存档位）与卡带电池存档自动保存$tvHint"
             setTextColor(colorTextSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setLineSpacing(dp(3).toFloat(), 1f)
@@ -319,7 +319,7 @@ class MainActivity : Activity() {
         val url = "https://github.com/NanxiTech/CoreMemoEmulator"
         val plain = "核忆模拟器（CoreMemoEmulator）Android v$version\n\n" +
             "跨平台多主机模拟器：Rust 核心 + 平台原生前端。\n" +
-            "当前已支持 FC（NES）、街机（CPS-1）。\n\n" +
+            "当前已支持 FC（NES）、PS1（PlayStation）、街机（CPS-1）。\n\n" +
             "项目地址：$url\n" +
             "作者：NanxiTech\n" +
             "协议：Apache-2.0\n\n" +

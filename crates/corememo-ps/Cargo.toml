@@ -1,0 +1,11 @@
+[package]
+name = "corememo-ps"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+description = "CoreMemoEmulator PlayStation (PS1) core (R3000A + GTE + GPU + SPU, HLE BIOS)"
+
+[dependencies]
+corememo-core = { workspace = true }

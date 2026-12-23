@@ -176,10 +176,11 @@ pub fn import_directory(paths: &Paths, dir: &Path) -> (usize, Vec<String>) {
     (count, errors)
 }
 
-/// 按核心 ID 创建核心实例。新增核心（PS / PSP）时在此加入分支。
+/// 按核心 ID 创建核心实例。新增核心（如 PSP）时在此加入分支。
 pub fn create_core(core_id: i32) -> Option<Box<dyn Core>> {
     match core_id {
         1 => Some(Box::new(corememo_fc::FcCore::new())),
+        2 => Some(Box::new(corememo_ps::PsCore::new())),
         4 => Some(Box::new(corememo_arcade::ArcadeCore::new())),
         _ => None,
     }
@@ -383,7 +384,7 @@ fn run_selftest(rom_arg: Option<PathBuf>) -> Result<(), String> {
     );
     let rom = rom_arg
         .or_else(|| {
-            ["target/demo.nes", "demo.nes"]
+            ["target/demo.nes", "demo.nes", "target/demo_psx.iso", "target/demo_psx.exe"]
                 .iter()
                 .map(PathBuf::from)
                 .find(|p| p.is_file())
@@ -442,7 +443,10 @@ fn run_selftest(rom_arg: Option<PathBuf>) -> Result<(), String> {
     println!("  rom: {} ({})", entry.file_name, rom.display());
     println!("  core: {} [{}]", entry.core.name, entry.core.short_name);
     println!("  video: {fw}×{fh}，测试帧中非背景像素 {distinct} 个");
-    println!("  audio: 120 帧共 {audio_shorts} 个 i16 样本（48 kHz 立体声）");
+    println!(
+        "  audio: 120 帧共 {audio_shorts} 个 i16 样本（{} Hz 立体声）",
+        session.core.audio_rate()
+    );
     println!("  state: 往返一致，{} 字节", state_a.len());
     println!("  result: PASS");
     Ok(())

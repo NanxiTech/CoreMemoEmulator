@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/corememo-core",
     "crates/corememo-fc",
+    "crates/corememo-ps",
     "crates/corememo-arcade",
     "crates/corememo-ffi",
     "apps/windows",
@@ -20,6 +21,7 @@ homepage = "https://github.com/NanxiTech/CoreMemoEmulator"
 [workspace.dependencies]
 corememo-core = { path = "crates/corememo-core" }
 corememo-fc = { path = "crates/corememo-fc" }
+corememo-ps = { path = "crates/corememo-ps" }
 corememo-arcade = { path = "crates/corememo-arcade" }
 
 [profile.release]

@@ -2,7 +2,7 @@
 
 Windows 原生桌面端：**Win32 + GDI + WinMM + XInput**，零 UI 框架、零 C++ 运行时。
 窗口与音频仅借助 `windows-sys`（~0.61）声明系统调用；模拟器核心直接在进程内以 Rust 依赖方式使用
-（`corememo-core` / `corememo-fc`），无需经过 C ABI。手机端的 FFI（`corememo-ffi`）仍保留给
+（`corememo-core` / `corememo-fc` / `corememo-ps` / `corememo-arcade`），无需经过 C ABI。手机端的 FFI（`corememo-ffi`）仍保留给
 iOS / Linux 及其它外部前端。
 
 - 包名：`corememo-windows`，cargo 原始产物：`CoreMemoEmulator.exe`
@@ -13,11 +13,11 @@ iOS / Linux 及其它外部前端。
 
 | 模块 | 说明 |
 | --- | --- |
-| 游戏库 | 扫描 `文档\CoreMemoEmulator\roms`（以及 exe 目录、当前目录下的 `roms\`）；菜单 / `O` / `Ctrl+O` 打开文件对话框；支持把 ROM 文件或文件夹**拖进窗口**导入；按扩展名匹配 `CORES` 注册表，可用的核心优先，未实现的 PS / PSP 显示“即将支持”且拒绝启动 |
-| 画面 | GDI `StretchDIBits` 最近邻缩放：优先整数倍（256×240 → 4× = 1024×960 等），4:3 等比居中、其余区域黑边；HUD（核心、FPS、分辨率）可在游戏内用 `F12` 隐藏 |
+| 游戏库 | 扫描 `文档\CoreMemoEmulator\roms`（以及 exe 目录、当前目录下的 `roms\`）；菜单 / `O` / `Ctrl+O` 打开文件对话框；支持把 ROM 文件或文件夹**拖进窗口**导入；按扩展名匹配 `CORES` 注册表，可用的核心优先，未实现的 PSP 显示“即将支持”且拒绝启动 |
+| 画面 | GDI `StretchDIBits` 最近邻缩放：优先整数倍（256×240 → 4× = 1024×960，PS 320×240 同理），4:3 等比居中、其余区域黑边；HUD（核心、FPS、分辨率）可在游戏内用 `F12` 隐藏 |
 | 全屏 | `F11` 切到 `WS_POPUP` 覆盖当前显示器并隐藏菜单栏，再按 `F11` 恢复原位置 / 大小 / 菜单 |
-| 音频 | WinMM `waveOut`：48 kHz、立体声、16-bit PCM，4 块 × 2048 i16 缓冲轮换；`F10` 静音（立即 `waveOutReset` 清空队列）；无音频设备时静默运行 |
-| 输入 | 键盘（方向键 / WASD 十字键、Z/J = A、X/K = B、Shift = SELECT、Enter/Space = START 等，详见 `--help`）；物理手柄轮询 XInput（最多 4 个手柄分别控制 P1–P4；十字键、左摇杆、A/B/X/Y、START/BACK、肩键、扳机、摇杆按下），每玩家掩码独立合并 |
+| 音频 | WinMM `waveOut`：按核心 `audio_rate()` 打开（FC / 街机 48 kHz、PS 44.1 kHz）、立体声、16-bit PCM，4 块 × 2048 i16 缓冲轮换；`F10` 静音（立即 `waveOutReset` 清空队列）；无音频设备时静默运行 |
+| 输入 | 键盘（方向键 / WASD 十字键、Z/J = A、X/K = B、C/U = X、V/I = Y、Shift = SELECT、Enter/Space = START、Q/E = L1/R1、1/3 = L2/R2 等，详见 `--help`）；物理手柄轮询 XInput（最多 4 个手柄分别控制 P1–P4；十字键、左摇杆、A/B/X/Y、START/BACK、肩键、扳机、摇杆按下），每玩家掩码独立合并；PS 下 A/B/X/Y 对应 ✕/○/□/△ |
 | 菜单栏 | **文件**：打开 ROM 文件… / 刷新游戏列表 / 退出；**模拟器**：存档到槽位 1–3、读取槽位 1–3、重置、静音、全屏、显示 HUD、返回游戏列表（游戏库中自动置灰）；**帮助**：快捷键、关于、免责声明 |
 | 存档 | 即时存档 3 槽 `<romKey>.slot<N>.state`；电池存档 `<romKey>.sram`（进入游戏时载入，返回列表 / 退出 / 关窗时写回） |
 | 节拍 | 60.099 fps（与 NTSC FC 的 60.0988 Hz 一致），使 48 kHz 音频产出与 `waveOut` 消费速率平衡；单线程消息循环内按 `Instant` 调度，不追帧 |
@@ -53,19 +53,21 @@ cargo test -p corememo-windows
 
 # 无窗口自检：载入 ROM、运行 120 帧、校验渲染 / 音频 / 即时存档往返
 ./target/release/CoreMemoEmulator.exe --selftest target/demo.nes
+./target/release/CoreMemoEmulator.exe --selftest target/demo_psx.iso
 
 # 启动图形界面；给出 ROM 路径会用「导入并启动」流程（复制进游戏库后进入游戏）
 ./target/release/CoreMemoEmulator.exe --rom target/demo.nes
 ```
 
-`target/demo.nes` 可由 `python scripts/gen_demo_rom.py target/demo.nes` 生成。
+`target/demo.nes` 可由 `python scripts/gen_demo_rom.py target/demo.nes` 生成；
+`target/demo_psx.iso` / `target/demo_psx.exe` 可由 `python scripts/gen_demo_psx.py target/demo_psx.iso` 生成（PS-X EXE 与 ISO9660 镜像，内含 SYSTEM.CNF）。
 
 命令行参数：
 
 | 参数 | 说明 |
 | --- | --- |
 | `--rom <路径>` / 直接给出路径 | 导入到游戏库并直接启动 |
-| `--selftest [rom]` | 无窗口自检（默认查找 `target/demo.nes`、`demo.nes`） |
+| `--selftest [rom]` | 无窗口自检（默认依次查找 `target/demo.nes`、`demo.nes`、`target/demo_psx.iso`、`target/demo_psx.exe`） |
 | `--version` / `-V` | 版本与核心注册表 |
 | `--help` / `-h` | 用法与按键说明 |
 
@@ -81,9 +83,9 @@ cargo test -p corememo-windows
 | 游戏库 | 拖入文件 / 文件夹 | 导入（文件会直接启动，文件夹只导入并刷新） |
 | 游戏中 | 方向键 / WASD | 十字键 |
 | 游戏中 | `Z` / `J`、`X` / `K` | A、B |
-| 游戏中 | `C` / `U`、`V` / `I` | X、Y（为 PS / PSP 预留） |
+| 游戏中 | `C` / `U`、`V` / `I` | X、Y（PS：□ / △） |
 | 游戏中 | `Shift`、`Enter` / `空格` | SELECT、START |
-| 游戏中 | `Q` / `E`、`1` / `3` | L1 / R1、L2 / R2（预留） |
+| 游戏中 | `Q` / `E`、`1` / `3` | L1 / R1、L2 / R2（PS 肩键） |
 | 游戏中 | `5` / 「模拟器 → 投币（街机）」 | 投币（街机核心，投给当前玩家；一次点击投一枚币） |
 | 游戏中 | 「模拟器 → 当前玩家 → P1–P4」 | 切换键盘 / 投币菜单控制的玩家 |
 | 游戏中 | 手柄左摇杆按下（L3） | 手柄投币（街机，投给该手柄对应的玩家，按住不会连投） |
@@ -96,13 +98,13 @@ cargo test -p corememo-windows
 
 ```
 apps/windows/
-├── Cargo.toml          # 包 corememo-windows，[[bin]] name = "corememo"
+├── Cargo.toml          # 包 corememo-windows，[[bin]] name = "CoreMemoEmulator"
 ├── README.md
 └── src/
     ├── main.rs         # 入口：命令行参数、--version / --help / --selftest 分发
     ├── app.rs          # 平台无关逻辑：Paths、RomEntry、扫描 / 导入、Session、rom_key、mask_for_vk、selftest
     ├── win32.rs        # Win32 窗口、消息循环、游戏库与游戏绘制、菜单、全屏、键盘 / 拖放 / 文件对话框
-    ├── audio.rs        # WinMM waveOut 多缓冲输出（48 kHz stereo i16）
+    ├── audio.rs        # WinMM waveOut 多缓冲输出（采样率随核心，stereo i16）
     └── gamepad.rs      # XInput 轮询 → 统一按键位
 ```
 
@@ -124,3 +126,11 @@ apps/windows/
   - 存档：F5 生成 `demo.slot1.state`（12761 字节）并显示 toast「已存档到槽位 1（12761 字节）」；
   - 菜单 / 窗口：`Esc` 返回游戏库（列表显示 demo，`FC` 徽标）；`Enter` 重新进入；`F11` 全屏 `(0,0,2560,1440)` → 再按恢复 `(156,156,1216,859)`；`F12` 隐藏 HUD；`Alt+F4` / `WM_CLOSE` 正常退出；
   - 音频：进程已加载 `WINMM.dll` / `winmmbase.dll`（`waveOutOpen` 成功；本机 3 个 waveOut 设备）。
+
+## PS1 自检（2026-12-23）
+
+- `CoreMemoEmulator-v0.1.0-x86_64.exe --selftest target/demo_psx.iso` 与 `--selftest target/demo_psx.exe`：
+  - 核心 `PlayStation [PS]`，320×240，测试帧非背景像素 21571 个；
+  - 音频 120 帧共 176400 个 i16 样本（44100 Hz 立体声）；
+  - 即时存档往返一致（3674864 字节）；`result: PASS`。
+- `target/demo_psx.exe` / `target/demo_psx.iso` 由 `python scripts/gen_demo_psx.py <输出路径>` 生成。

@@ -1,6 +1,6 @@
 //! CoreMemoEmulator 核心抽象层（`corememo-core`）。
 //!
-//! 所有模拟器核心（FC、后续的 PS / PSP 等）都实现 [`Core`] trait，并由 [`CORES`] 注册表统一描述。
+//! 所有模拟器核心（FC、PS、后续的 PSP 等）都实现 [`Core`] trait，并由 [`CORES`] 注册表统一描述。
 //! 上层（Android / iOS / Windows / Linux 前端）只依赖本 crate 的类型与 FFI 桥接层，不直接接触具体核心实现。
 
 use std::fmt;
@@ -93,9 +93,9 @@ pub static CORES: &[CoreInfo] = &[
         id: 2,
         name: "PlayStation",
         short_name: "PS",
-        description: "R3000A + GTE + GPU + SPU",
-        available: false,
-        extensions: &["bin", "cue", "img", "iso", "chd"],
+        description: "R3000A + GTE + GPU + SPU (HLE BIOS)",
+        available: true,
+        extensions: &["bin", "iso", "img", "exe"],
     },
     CoreInfo {
         family: CoreFamily::Psp,
@@ -322,7 +322,8 @@ mod tests {
         assert!(core_info(3).is_some());
         assert!(core_info(99).is_none());
         assert!(CORES.iter().any(|c| c.id == 1 && c.available));
-        assert!(CORES.iter().any(|c| c.id == 2 && !c.available));
+        assert!(CORES.iter().any(|c| c.id == 2 && c.available));
+        assert!(CORES.iter().any(|c| c.id == 3 && !c.available));
     }
 
     #[test]
@@ -330,7 +331,7 @@ mod tests {
         let fc = cores_for_extension("NES");
         assert_eq!(fc.len(), 1);
         assert_eq!(fc[0].id, 1);
-        let ps = cores_for_extension(".cue");
+        let ps = cores_for_extension(".iso");
         assert_eq!(ps[0].id, 2);
         assert!(cores_for_extension("xyz").is_empty());
     }

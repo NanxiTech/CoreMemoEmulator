@@ -6,7 +6,10 @@
 
 ```
 corememo-core    统一抽象：Core trait、button 位掩码、CoreError、CORES 注册表、StateWriter/StateReader
-corememo-fc      FC 核心实现（corememo-ps / corememo-psp 规划中，遵循同一接口）
+corememo-fc      FC 核心实现
+corememo-ps      PS1 核心实现（R3000A/GTE/GPU/SPU/CD-ROM/HLE BIOS）
+corememo-arcade  街机核心实现（CPS-1 + QSound HLE）
+corememo-psp     PSP 核心（规划中，遵循同一接口）
 corememo-ffi     C ABI（cm_*）+ JNI（Java_com_corememo_app_emu_NativeCore_*），产物 libcorememo
 apps/android     Kotlin 前端（ROM 库、模拟器界面、虚拟手柄、音频输出）
 apps/windows     Windows 原生前端（Rust + Win32/GDI/WinMM/XInput；直接依赖核心 crate）
@@ -14,7 +17,7 @@ apps/ios         iOS 占位骨架（SwiftUI + corememo.h，待 macOS 编译验�
 apps/linux       Linux 占位（corememo-linux，仅规划说明）
 ```
 
-依赖方向严格单向：`corememo-fc → corememo-core`，`corememo-ffi → corememo-core + 各核心 crate`。Android 经 JNI、iOS / 外部 C 前端经 C ABI 使用 `corememo-ffi`；Windows（以及后续 Rust 桌面端）与核心同进程，直接依赖 `corememo-core` / 各核心 crate，不经 FFI。核心 crate 不含任何平台 / FFI / unsafe 代码（平台相关代码集中在 `corememo-ffi` 与各 `apps/*`）。
+依赖方向严格单向：`corememo-fc` / `corememo-ps` / `corememo-arcade` → `corememo-core`，`corememo-ffi → corememo-core + 各核心 crate`。Android 经 JNI、iOS / 外部 C 前端经 C ABI 使用 `corememo-ffi`；Windows（以及后续 Rust 桌面端）与核心同进程，直接依赖 `corememo-core` / 各核心 crate，不经 FFI。核心 crate 不含任何平台 / FFI / unsafe 代码（平台相关代码集中在 `corememo-ffi` 与各 `apps/*`）。
 
 ## 2. 统一核心接口（`corememo_core::Core`）
 
@@ -27,7 +30,7 @@ pub trait Core: Send {
     fn framebuffer(&self) -> &[u32];                   // RGBA8888，width*height
     fn frame_width(&self) -> usize;
     fn frame_height(&self) -> usize;
-    fn audio_rate(&self) -> u32;                       // 48000
+    fn audio_rate(&self) -> u32;                       // 48000（FC/街机）或 44100（PS）
     fn take_audio(&mut self, out: &mut Vec<i16>);      // 追加交错立体声采样
     fn save_state(&mut self) -> Result<Vec<u8>, CoreError>;
     fn load_state(&mut self, data: &[u8]) -> Result<(), CoreError>;
@@ -44,8 +47,9 @@ pub trait Core: Send {
 | id | family | short_name | available | extensions |
 | --- | --- | --- | --- | --- |
 | 1 | Fc(1) | FC | true | nes, fds, unf, unif |
-| 2 | Ps(2) | PS | false | bin, cue, img, iso, chd |
+| 2 | Ps(2) | PS | true | bin, iso, img, exe |
 | 3 | Psp(3) | PSP | false | iso, cso |
+| 4 | Arcade(4) | 街机 | true | zip |
 
 前端通过注册表动态生成「我的游戏」与「即将支持」列表，核心实现完成后只需把 `available` 置 `true` 并在 FFI 的 `Session::create` 增加分支。
 
@@ -61,12 +65,12 @@ bit 16     GUIDE（呼出模拟器菜单，不传给核心）
 bit 17     COIN（街机投币：按玩家索引映射 COIN1–COIN4 / 5 键 / 手柄摇杆按下；FC 等主机忽略）
 ```
 
-FC 只消费 A/B/SELECT/START/方向；街机（CPS-1）最多 4 人：`buttons[0]`/`buttons[1]` 对应 IN1 的 P1/P2，`buttons[2]`/`buttons[3]` 对应 IN2/IN3 的 P3/P4（方向 + A/B + COIN + START，P3/P4 另支持 X 作为第三键）；每玩家的 `COIN` 按索引映射 COIN1–COIN4，P1 另兼容 `L1/SELECT` 投币 1；其余位预留给 PS/PSP。前端（虚拟手柄、物理手柄、键盘映射）为每个玩家合并掩码后通过 `set_buttons(player, mask)` 传入；街机前端对 COIN 做约 50 ms 上升沿脉冲（一次点击投一枚币，按住不连投）。
+FC 只消费 A/B/SELECT/START/方向；街机（CPS-1）最多 4 人：`buttons[0]`/`buttons[1]` 对应 IN1 的 P1/P2，`buttons[2]`/`buttons[3]` 对应 IN2/IN3 的 P3/P4（方向 + A/B + COIN + START，P3/P4 另支持 X 作为第三键）；每玩家的 `COIN` 按索引映射 COIN1–COIN4，P1 另兼容 `L1/SELECT` 投币 1。PS（PS1）复用同一掩码：A→✕、B→○、X→□、Y→△、SELECT/START、方向键、L1/R1/L2/R2/L3/R3（低有效按钮字，经手柄 SIO 返回给软件）；其余位预留给 PSP。前端（虚拟手柄、物理手柄、键盘映射）为每个玩家合并掩码后通过 `set_buttons(player, mask)` 传入；街机前端对 COIN 做约 50 ms 上升沿脉冲（一次点击投一枚币，按住不连投）。
 
 ### 2.3 帧与音频约定
 
-- `run_frame` 运行一帧（FC：约 29780 CPU 周期 / 60.0988 Hz），帧内产生的音频追加到内部缓冲。
-- `take_audio` 返回交错立体声 `i16`（`[L,R,...]`）并清空内部缓冲；FC 每帧约 1598 个 i16（含帧边界 ±1 抖动）。
+- `run_frame` 运行一帧（FC：约 29780 CPU 周期 / 60.0988 Hz；PS：564,480 周期 / 60 Hz；街机：CPS-1 60 Hz），帧内产生的音频追加到内部缓冲。
+- `take_audio` 返回交错立体声 `i16`（`[L,R,...]`）并清空内部缓冲；采样率由 `audio_rate()` 提供：FC / 街机 48 kHz（FC 每帧约 1598 个 i16，含帧边界 ±1 抖动），PS 44.1 kHz（每帧 735 个立体声帧 = 1470 个 i16）。
 - 帧缓冲为 packed `u32`，内存字节序 R,G,B,A（小端机值 `0xAABBGGRR`），与 Android `Bitmap.Config.ARGB_8888`、iOS `CGImage`（RGBA8888 + byteOrderDefault 需注意）兼容。
 
 ### 2.4 错误类型 → FFI 错误码
@@ -144,7 +148,7 @@ FC 只消费 A/B/SELECT/START/方向；街机（CPS-1）最多 4 人：`buttons[
 
 ### 4.4 音频输出
 
-- `AudioAttributes.USAGE_GAME + CONTENT_TYPE_MUSIC`，`PCM_16BIT`，`CHANNEL_OUT_STEREO`，采样率取 `session.audioRate`（48000）。
+- `AudioAttributes.USAGE_GAME + CONTENT_TYPE_MUSIC`，`PCM_16BIT`，`CHANNEL_OUT_STEREO`，采样率取 `session.audioRate`（FC / 街机 48000，PS 44100）。
 - 缓冲约 200ms（`max(minBufferSize, rate/5*4)` 字节），`MODE_STREAM`；每帧把 `audioPending` 的全部采样取到 `ShortArray(8192)` 后阻塞写入。
 - 菜单可切换静音：引擎线程释放 / 重建 `AudioTrack`，同时清空待取音频。
 - 在模拟器（软件 GPU、无硬件加速）上帧率低于 60 时会出现音频欠载；真机 60 FPS 下产出与消费平衡。
@@ -168,7 +172,7 @@ FC 只消费 A/B/SELECT/START/方向；街机（CPS-1）最多 4 人：`buttons[
 
 ## 5. Windows 桌面前端（`apps/windows`）
 
-Windows 端是纯 Rust 桌面壳（包 `corememo-windows`，cargo 原始产物 `CoreMemoEmulator.exe`，分发产物 `CoreMemoEmulator-v<版本>-<架构>.exe`），**直接依赖 `corememo-core` / `corememo-fc`** 而非 C ABI（同进程、无 FFI 边界），系统调用仅通过 `windows-sys` 声明。
+Windows 端是纯 Rust 桌面壳（包 `corememo-windows`，cargo 原始产物 `CoreMemoEmulator.exe`，分发产物 `CoreMemoEmulator-v<版本>-<架构>.exe`），**直接依赖 `corememo-core` / `corememo-fc` / `corememo-ps` / `corememo-arcade`** 而非 C ABI（同进程、无 FFI 边界），系统调用仅通过 `windows-sys` 声明。
 
 | 文件 | 职责 |
 | --- | --- |
@@ -205,9 +209,11 @@ Windows 端是纯 Rust 桌面壳（包 `corememo-windows`，cargo 原始产物 `
 
 ## 6. 存档数据格式
 
-### 6.1 即时存档（FC）
+### 6.1 即时存档（FC / PS / 街机）
 
-`magic "CMFC"` + `version(u32=1)` + 各子模块状态（CPU、PPU、APU、卡带、RAM、按键移位寄存器、PPU 温度/总线锁存等）。载入采用「克隆 → 在克隆上反序列化校验 → 成功后整体提交」策略，失败不会破坏当前运行状态。反序列化会校验 `chr_is_ram` 与 mapper 种类，不匹配返回 `InvalidState`。
+- FC：`magic "CMFC"` + `version(u32=1)` + 各子模块状态（CPU、PPU、APU、卡带、RAM、按键移位寄存器、PPU 温度/总线锁存等）。载入采用「克隆 → 在克隆上反序列化校验 → 成功后整体提交」策略，失败不会破坏当前运行状态。反序列化会校验 `chr_is_ram` 与 mapper 种类，不匹配返回 `InvalidState`。
+- PS：`magic "CPS1"` + `version(u32=1)` + CPU（GPR/HI/LO/PC/COP0/延迟槽/停机状态）、GTE（数据/控制寄存器/MAC）、2MB RAM、scratchpad、GPU（VRAM 1MB + 寄存器）、SPU（512KB RAM + 24 声道 + 寄存器）、CD-ROM、3 定时器、DMA、手柄、IRQ/内存控制等；总大小约 3.6 MB。
+- 街机：`magic "CMARCADE"`（CPU / 总线 / 视频 / QSound 状态）。
 
 ### 6.2 状态读写辅助
 
@@ -222,12 +228,22 @@ Windows 端是纯 Rust 桌面壳（包 `corememo-windows`，cargo 原始产物 `
 - `apu.rs`：帧计数器（4/5 步，可 IRQ）、Pulse×2、Triangle、Noise、DMC（CPU 周期取样），非线性混音 + 一阶高通，按 `48000 / 1789773` 累加生成采样。
 - `cart/`：头解析（iNES / NES 2.0、trainer、PAL 拒绝、CHR RAM、CHR 截断宽松补 0）与 `Mapper` 枚举（Nrom / Mmc1 / UxRom / CnRom / Mmc3 / Mmc5 / AxRom / Vrc(25) / TqRom(119) / Jaleco140）各自实现 CPU/PPU 映射、镜像、IRQ（MMC3/TQROM 扫描线、MMC5 扫描线比较、VRC CPU 周期）、扩展属性与状态存档。`cart/patches.rs` 在加载时按 PRG 的 FNV-1a hash 精确匹配 ROM 并应用最小字节补丁（当前用于《激龟忍者传》汉化版绕过裁剪版 CHR 完整性校验），补丁先校验全部原字节再写入，避免误伤其它 ROM。
 
+## 7.1 PS 核心实现要点（corememo-ps）
+
+- `cpu.rs`：MIPS R3000A 指令级解释器（MIPS I 全量 + LWL/LWR/SWL/SWR、COP0、COP2/GTE 传送），通过 `Bus` trait 访问内存与外设；处理延迟槽、分支/跳转、`SYSCALL`/`BREAK`、中断（`SR` IE&IM2，非延迟槽才响应）；异常入口 0x80 / 0x180 与 HLE BIOS 向量 0xA0 / 0xB0 / 0xC0 由总线 `hle_exception` / `hle_bios` 接管；`pc == 0` 或未对齐跳转时停机，连续异常超过 100000 次触发异常风暴保护，避免空转。
+- `gte.rs`：COP2 协处理器（32 个数据寄存器 + 32 个控制寄存器 + MAC 累加器），实现 RTPS/NCLIP/OP/DPCS/INTPL/MVMVA/NCDS/CDP/NCDT/NCS/NCT/SQR/DCPL/DPCT/AVSZ3/AVSZ4/RTPT/GPF/GPL/NCCT，含 16 位饱和与 FLAG 计算。
+- `gpu.rs`：1MB VRAM 与 GP0/GP1 命令状态机；支持矩形/多边形/线段/精灵绘制、纹理页与 CLUT、4/8/15bit 纹理、半透明、抖动、绘制区域裁剪、显示区域与显示模式（256×240 / 320×240 等）；`render` 输出 RGBA8888 帧缓冲（320×240），`save/load` 序列化 VRAM 与寄存器。
+- `spu.rs`：24 声道 ADPCM 解码 + ADSR 包络；SPU RAM 512KB、0x1A6 传输地址 / 0x1A8 传输数据（按 2 字节步进并回写地址）、主音量/混响/静音寄存器；按 44.1 kHz 混音输出交错立体声（每帧 735 帧）。
+- `cdrom.rs`：1F801800–1F801803 bank 切换命令 / 参数 / 响应 FIFO；`Disc` 解析 ISO9660（PVD 扇区 16、根目录记录、`SYSTEM.CNF` 中 `BOOT = cdrom:\PSX.EXE;1`），支持 2048 字节用户扇区与 2352 原始扇区（`.bin`/`.cue`/`.img`）。
+- `bus.rs`：`BusState` 聚合 2MB RAM、512KB BIOS 占位、1KB scratchpad、GPU/SPU/CD-ROM、IRQ（I_STAT 写 1 清除 / I_MASK）、3 定时器（dotclock / hblank / sysclk）、DMA（通道 2 GPU 含链表、3 CD-ROM、4 SPU、6 OTC）、手柄 SIO；`load_exe` 解析 PS-X EXE 头（pc/gp/t_addr/t_size/sp，负载自 0x800 起），`load_disc` 解析光盘并定位启动可执行文件；HLE BIOS 的 A0（文件、`putchar`/`puts`/`printf`、内存函数、`InitHeap`、`FlushCache`、`exit`）、B0（事件、`InitPAD`/`StartPAD`/`StopPAD`）、C0（`ChangeClearRCnt`）；`System` 负责每帧 `run_frame`（564,480 周期、VBLANK、手柄缓冲、SPU 渲染）与 `save_state`/`load_state`。
+- `lib.rs`：`PsCore` 按 `PS-X EXE` 魔数区分 EXE 与光盘镜像；`load_rom`、`run_frame`、`load_state` 后重渲染帧缓冲；`load_state` 失败不会破坏当前状态。
+
 ## 8. 扩展新平台 / 新核心的检查清单
 
-新增核心（以 PS 为例）：
-1. 新建 `crates/corememo-ps`，实现 `Core`（`info` 返回注册表同款描述；扩展名与注册表一致）。
-2. 在 `corememo-core` 的 `CORES` 将 id=2 的 `available` 改为 `true`。
-3. 在 `corememo-ffi` 的 `Session::create` 增加 `2 => Box::new(PsCore::new())`；在 `apps/windows/src/app.rs` 的 `create_core` 增加同款分支（Rust 桌面前端直接创建核心）。
+新增核心（以 PSP 为例）：
+1. 新建 `crates/corememo-psp`，实现 `Core`（`info` 返回注册表同款描述；扩展名与注册表一致）。
+2. 在 `corememo-core` 的 `CORES` 将 id=3 的 `available` 改为 `true`。
+3. 在 `corememo-ffi` 的 `Session::create` 增加 `3 => Box::new(PspCore::new())`；在 `apps/windows/src/app.rs` 的 `create_core` 增加同款分支（Rust 桌面前端直接创建核心）。
 4. Android / Windows 端无需改核心列表：两端都从注册表动态匹配扩展名与可用性；如需专属按键布局（L/R 肩键、双摇杆等），Android 在 `VirtualGamepadView` 按核心能力追加控件，Windows 复用统一按键位掩码（键盘 `mask_for_vk` 与 XInput `poll_mask` 已覆盖肩键 / 扳机 / 摇杆按下等全部位）并按需在 HUD / 帮助中补充提示。
 
 新增平台前端：
