@@ -102,6 +102,21 @@ pub struct BusState {
     pub buttons: [u32; 4],
     pub output: Vec<u8>,
     files: Vec<Option<FileHandle>>,
+    /// 事件 ID 分配器（OpenEvent 返回递增 ID）。
+    next_event: u32,
+    /// BIOS rand() 的伪随机状态。
+    rand_state: u32,
+    /// HookEntryInt 注册的 jmp_buf 地址（0 = 未注册）。
+    hook_addr: u32,
+    /// 当前是否处于 hook 中断上下文（ReturnFromException 需恢复被中断的上下文）。
+    in_hook: bool,
+    saved_regs: [u32; 32],
+    saved_pc: u32,
+    saved_sr: u32,
+    saved_hi: u32,
+    saved_lo: u32,
+    /// ReturnFromException 借 $ra 跳回被中断的 PC 后，需立即恢复的原始 $ra。
+    pending_ra_restore: Option<u32>,
     pub entry_pc: u32,
     pub entry_gp: u32,
     pub entry_sp: u32,
@@ -128,6 +143,16 @@ impl BusState {
             buttons: [0; 4],
             output: Vec::new(),
             files: Vec::new(),
+            next_event: 1,
+            rand_state: 1,
+            hook_addr: 0,
+            in_hook: false,
+            saved_regs: [0; 32],
+            saved_pc: 0,
+            saved_sr: 0,
+            saved_hi: 0,
+            saved_lo: 0,
+            pending_ra_restore: None,
             entry_pc: 0x8001_0000,
             entry_gp: 0,
             entry_sp: 0x801F_FF00,
@@ -155,6 +180,16 @@ impl BusState {
         self.mem_ctrl = [0; 16];
         self.output.clear();
         self.files.clear();
+        self.next_event = 1;
+        self.rand_state = 1;
+        self.hook_addr = 0;
+        self.in_hook = false;
+        self.saved_regs = [0; 32];
+        self.saved_pc = 0;
+        self.saved_sr = 0;
+        self.saved_hi = 0;
+        self.saved_lo = 0;
+        self.pending_ra_restore = None;
         self.frame_count = 0;
     }
 
@@ -376,6 +411,15 @@ impl BusState {
 
     fn io_write32(&mut self, p: u32, val: u32) {
         let a = p & !3;
+        if (0x1F80_1800..=0x1F80_1803).contains(&a) {
+            let off = a - 0x1F80_1800;
+            for i in 0..4 {
+                if off + i <= 3 {
+                    self.cdrom.write8(off + i, (val >> (i * 8)) as u8);
+                }
+            }
+            return;
+        }
         match a {
             0x1F80_1000..=0x1F80_1023 => self.mem_ctrl[((a - 0x1F80_1000) / 4) as usize] = val,
             0x1F80_1040 => self.joy_write_data(val),
@@ -403,7 +447,11 @@ impl BusState {
 
     fn io_write16(&mut self, p: u32, val: u16) {
         if (0x1F80_1800..=0x1F80_1803).contains(&p) {
-            self.cdrom.write8(p - 0x1F80_1800, val as u8);
+            let off = p - 0x1F80_1800;
+            self.cdrom.write8(off, val as u8);
+            if off + 1 <= 3 {
+                self.cdrom.write8(off + 1, (val >> 8) as u8);
+            }
             return;
         }
         if (0x1F80_1C00..=0x1F80_1FFF).contains(&p) {
@@ -850,7 +898,7 @@ impl BusState {
         let a3 = cpu.reg(7);
         let ret = match vector {
             0xA0 => self.hle_a0(func, cpu, a0, a1, a2, a3),
-            0xB0 => self.hle_b0(func, a0, a1, a2, a3),
+            0xB0 => self.hle_b0(func, cpu, a0, a1, a2, a3),
             0xC0 => self.hle_c0(func, a0, a1, a2, a3),
             _ => 0,
         };
@@ -885,8 +933,188 @@ impl BusState {
                 self.output.extend_from_slice(s.as_bytes());
                 s.len() as u32
             }
-            0x13 => 0,
-            0x14 => 0,
+            0x13 => {
+                // setjmp(buf)：保存 ra / sp / fp / s0-s7 / gp
+                self.write32(a0, cpu.reg(31));
+                self.write32(a0.wrapping_add(4), cpu.reg(29));
+                self.write32(a0.wrapping_add(8), cpu.reg(30));
+                for i in 0..8usize {
+                    self.write32(a0.wrapping_add((12 + i * 4) as u32), cpu.reg(16 + i));
+                }
+                self.write32(a0.wrapping_add(44), cpu.reg(28));
+                0
+            }
+            0x14 => {
+                // longjmp(buf, val)：恢复上下文并返回 val（0 视为 1）
+                let saved_ra = self.read32(a0);
+                let saved_sp = self.read32(a0.wrapping_add(4));
+                let saved_fp = self.read32(a0.wrapping_add(8));
+                let mut s = [0u32; 8];
+                for (i, slot) in s.iter_mut().enumerate() {
+                    *slot = self.read32(a0.wrapping_add(12 + i as u32 * 4));
+                }
+                let gp = self.read32(a0.wrapping_add(44));
+                cpu.set_reg(31, saved_ra);
+                cpu.set_reg(29, saved_sp);
+                cpu.set_reg(30, saved_fp);
+                for (i, v) in s.into_iter().enumerate() {
+                    cpu.set_reg(16 + i, v);
+                }
+                cpu.set_reg(28, gp);
+                if a1 == 0 {
+                    1
+                } else {
+                    a1
+                }
+            }
+            0x15 => {
+                // strcat(dst, src)
+                let mut d = a0;
+                while self.read8(d) != 0 {
+                    d = d.wrapping_add(1);
+                }
+                let mut s = a1;
+                loop {
+                    let b = self.read8(s);
+                    self.write8(d, b);
+                    if b == 0 {
+                        break;
+                    }
+                    d = d.wrapping_add(1);
+                    s = s.wrapping_add(1);
+                }
+                a0
+            }
+            0x16 => {
+                // strncat(dst, src, n)
+                let mut d = a0;
+                while self.read8(d) != 0 {
+                    d = d.wrapping_add(1);
+                }
+                let mut s = a1;
+                let mut left = a2;
+                while left > 0 {
+                    let b = self.read8(s);
+                    if b == 0 {
+                        break;
+                    }
+                    self.write8(d, b);
+                    d = d.wrapping_add(1);
+                    s = s.wrapping_add(1);
+                    left -= 1;
+                }
+                self.write8(d, 0);
+                a0
+            }
+            0x17 | 0x18 => {
+                // strcmp / strncmp(a, b, n)
+                let mut i = 0u32;
+                loop {
+                    if func == 0x18 && i >= a2 {
+                        break 0;
+                    }
+                    let x = self.read8(a0.wrapping_add(i));
+                    let y = self.read8(a1.wrapping_add(i));
+                    if x != y || x == 0 {
+                        break (x as i32 - y as i32) as u32;
+                    }
+                    i += 1;
+                }
+            }
+            0x19 | 0x1A => {
+                // strcpy / strncpy(dst, src, n)
+                let n = if func == 0x1A { a2 as usize } else { usize::MAX };
+                let mut i = 0usize;
+                while i < n {
+                    let b = self.read8(a1.wrapping_add(i as u32));
+                    self.write8(a0.wrapping_add(i as u32), b);
+                    if b == 0 {
+                        if func == 0x1A {
+                            // strncpy 用 0 填满剩余长度
+                            for j in i + 1..n {
+                                self.write8(a0.wrapping_add(j as u32), 0);
+                            }
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+                a0
+            }
+            0x1B => {
+                // strlen(s)
+                let mut n = 0u32;
+                while self.read8(a0.wrapping_add(n)) != 0 && n < 1 << 20 {
+                    n += 1;
+                }
+                n
+            }
+            0x1C | 0x1E => {
+                // index / strchr(s, c)
+                let c = (a1 & 0xFF) as u8;
+                let mut p = a0;
+                loop {
+                    let b = self.read8(p);
+                    if b == c {
+                        break p;
+                    }
+                    if b == 0 {
+                        break 0;
+                    }
+                    p = p.wrapping_add(1);
+                }
+            }
+            0x1D | 0x1F => {
+                // rindex / strrchr(s, c)
+                let c = (a1 & 0xFF) as u8;
+                let mut p = a0;
+                let mut found = 0u32;
+                loop {
+                    let b = self.read8(p);
+                    if b == c {
+                        found = p;
+                    }
+                    if b == 0 {
+                        break found;
+                    }
+                    p = p.wrapping_add(1);
+                }
+            }
+            0x24 => {
+                // strstr(haystack, needle)
+                let needle = self.read_cstring(a1, 1024);
+                if needle.is_empty() {
+                    a0
+                } else {
+                    let hay = self.read_cstring(a0, 1 << 20);
+                    match hay.find(&needle) {
+                        Some(pos) => a0.wrapping_add(pos as u32),
+                        None => 0,
+                    }
+                }
+            }
+            0x25 => (a0 as u8).to_ascii_uppercase() as u32,
+            0x26 => (a0 as u8).to_ascii_lowercase() as u32,
+            0x28 => {
+                // bzero(dst, len)
+                for i in 0..a1 {
+                    self.write8(a0.wrapping_add(i), 0);
+                }
+                0
+            }
+            0x29 => {
+                // bcmp(a, b, len) = memcmp
+                let mut res = 0u32;
+                for i in 0..a2 {
+                    let x = self.read8(a0.wrapping_add(i));
+                    let y = self.read8(a1.wrapping_add(i));
+                    if x != y {
+                        res = (x as i32 - y as i32) as u32;
+                        break;
+                    }
+                }
+                res
+            }
             0x2A => {
                 // memcpy(dst, src, len)（部分 libc 版本走 BIOS）
                 let len = a2 as usize;
@@ -941,11 +1169,13 @@ impl BusState {
                 0
             }
             0x2F => {
-                // bzero(ptr, len)
-                let len = a1 as usize;
-                for i in 0..len {
-                    self.write8(a0.wrapping_add(i as u32), 0);
-                }
+                // rand()
+                self.rand_state = self.rand_state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (self.rand_state >> 16) & 0x7FFF
+            }
+            0x30 => {
+                // srand(seed)
+                self.rand_state = a0;
                 0
             }
             0x39 => 0, // InitHeap
@@ -970,32 +1200,85 @@ impl BusState {
         }
     }
 
-    fn hle_b0(&mut self, func: u32, a0: u32, a1: u32, _a2: u32, _a3: u32) -> u32 {
+    fn hle_b0(&mut self, func: u32, cpu: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> u32 {
         match func {
-            0x08 => 1, // OpenEvent → 事件 ID
-            0x09 => 1, // EnableEvent
-            0x0A => 1, // DisableEvent
-            0x0B => 0, // TestEvent
-            0x0C => 1, // CloseEvent
-            0x0D => 1, // WaitEvent（立即返回，避免无事件系统时卡死）
-            0x17 => 0, // ReturnFromException
-            0x18 | 0x19 => 0,
-            0x32 => 0, // ChangeClearPAD
-            0x34 => {
-                // InitPAD(buf1, buf2)
+            0x07 => 1, // DeliverEvent
+            0x08 => {
+                // OpenEvent(class, spec, mode, func) → 递增事件 ID
+                let id = self.next_event;
+                self.next_event = self.next_event.wrapping_add(1).max(1);
+                id
+            }
+            0x09 => 1, // CloseEvent
+            0x0A => 1, // WaitEvent（无真实事件调度：立即返回就绪）
+            0x0B => 1, // TestEvent
+            0x0C => 1, // EnableEvent
+            0x0D => 1, // DisableEvent
+            0x12 => {
+                // InitPAD2(buf1, siz1, buf2, siz2)
                 self.joy.buf_addr = a0 & 0x001F_FFFF;
-                self.joy.buf_addr2 = a1 & 0x001F_FFFF;
+                self.joy.buf_addr2 = a2 & 0x001F_FFFF;
+                for i in 0..a1 {
+                    self.write8(a0.wrapping_add(i), 0);
+                }
+                for i in 0..a3 {
+                    self.write8(a2.wrapping_add(i), 0);
+                }
                 self.joy.pad_enabled = false;
                 1
             }
-            0x35 => {
+            0x13 => {
+                // StartPAD2
                 self.joy.pad_enabled = true;
                 1
             }
-            0x36 => {
+            0x14 => {
+                // StopPAD2
                 self.joy.pad_enabled = false;
                 1
             }
+            0x17 => {
+                // ReturnFromException：恢复被中断的上下文（由 hook 调用）
+                if self.in_hook {
+                    cpu.regs = self.saved_regs;
+                    cpu.hi = self.saved_hi;
+                    cpu.lo = self.saved_lo;
+                    let sr = self.saved_sr;
+                    cpu.cop0.sr = (sr & !0x0F) | ((sr >> 2) & 0x0F);
+                    cpu.cop0.epc = self.saved_pc;
+                    self.pending_ra_restore = Some(cpu.regs[31]);
+                    cpu.regs[31] = self.saved_pc;
+                    self.in_hook = false;
+                    cpu.regs[2]
+                } else {
+                    1
+                }
+            }
+            0x18 => {
+                // ResetEntryInt
+                self.hook_addr = 0;
+                self.in_hook = false;
+                0
+            }
+            0x19 => {
+                // HookEntryInt(addr)
+                self.hook_addr = a0 & 0x001F_FFFF;
+                0
+            }
+            0x32..=0x3F => {
+                // 文件 / 控制台函数别名（B0 32h..3Fh ↔ A0 对应项）
+                let a0_func = match func {
+                    0x3C => 0x3B, // getchar
+                    0x3D => 0x3C, // putchar
+                    0x3E => 0x3D, // gets
+                    0x3F => 0x3E, // puts
+                    f => f - 0x32,
+                };
+                self.hle_a0(a0_func, cpu, a0, a1, a2, a3)
+            }
+            0x40 => 0, // cd(name)
+            0x4A | 0x4B | 0x4C => 1, // InitCARD2 / StartCARD2 / StopCARD2
+            0x5B => 0, // ChangeClearPAD
             _ => 0,
         }
     }
@@ -1308,14 +1591,72 @@ impl Bus for BusState {
     }
     fn hle_exception(&mut self, cpu: &mut Cpu) -> bool {
         let code = (cpu.cop0.cause >> 2) & 0x1F;
-        if code == 0 {
-            // 硬件中断：清除所有已挂起且已使能的中断位
-            let pending = self.irq_stat & self.irq_mask;
-            self.irq_stat &= !pending;
-        } else {
+        if code != 0 {
             // 其他异常（syscall / break 等）：跳过异常指令
             cpu.cop0.epc = cpu.cop0.epc.wrapping_add(4);
         }
+        if code == 8 {
+            // SYSCALL：PSX 内核用它实现 EnterCriticalSection(a0=1) / ExitCriticalSection(a0=2)，
+            // 通过 COP0 SR 的 IE 栈（IEc/IEp/IEo = bit0/2/4）开关中断，不经过 HookEntryInt。
+            let shifted = cpu.cop0.sr;
+            let pre = (shifted & !0x3F) | ((shifted >> 2) & 0x0F);
+            let new_sr = match cpu.reg(4) {
+                1 => (pre & !0x15) | ((pre & 0x05) << 2), // EnterCriticalSection
+                2 => (pre & !0x15) | ((pre >> 2) & 0x05), // ExitCriticalSection
+                _ => pre,
+            };
+            cpu.cop0.sr = new_sr;
+            let epc = cpu.cop0.epc.wrapping_add(4);
+            cpu.pc = epc;
+            cpu.next_pc = epc.wrapping_add(4);
+            cpu.in_delay_slot = false;
+            return true;
+        }
+        if self.hook_addr != 0 {
+            // BIOS 内核的 VBlank/定时器中断在进入 hook 前已自动确认；
+            // CD-ROM 中断保留给游戏自己的 hook 中断分发器处理。
+            let auto_ack = self.irq_stat & self.irq_mask & !(1 << 2);
+            self.irq_stat &= !auto_ack;
+            // HookEntryInt：保存被中断的上下文，按 jmp_buf 恢复 hook 上下文并跳转，
+            // 由游戏的 hook 代码处理中断后调用 ReturnFromException（B0 17h）返回。
+            self.saved_regs = cpu.regs;
+            self.saved_pc = cpu.cop0.epc;
+            self.saved_sr = cpu.cop0.sr;
+            self.saved_hi = cpu.hi;
+            self.saved_lo = cpu.lo;
+            let base = self.hook_addr & 0x001F_FFFF;
+            let hook_ra = self.read32(base);
+            let hook_sp = self.read32(base.wrapping_add(4));
+            let hook_fp = self.read32(base.wrapping_add(8));
+            let mut s = [0u32; 8];
+            for (i, slot) in s.iter_mut().enumerate() {
+                *slot = self.read32(base.wrapping_add(12 + i as u32 * 4));
+            }
+            let hook_gp = self.read32(base.wrapping_add(44));
+            cpu.regs = [0; 32];
+            cpu.regs[31] = hook_ra;
+            cpu.regs[29] = hook_sp;
+            cpu.regs[30] = hook_fp;
+            for (i, v) in s.into_iter().enumerate() {
+                cpu.regs[16 + i] = v;
+            }
+            cpu.regs[28] = hook_gp;
+            cpu.regs[2] = 1;
+            cpu.pc = hook_ra;
+            cpu.next_pc = hook_ra.wrapping_add(4);
+            cpu.in_delay_slot = false;
+            self.in_hook = true;
+            return true;
+        }
+        if code == 0 {
+            // 无 hook：自动确认所有已挂起且已使能的中断位
+            let pending = self.irq_stat & self.irq_mask;
+            self.irq_stat &= !pending;
+        }
+        // 真实异常处理程序返回前会执行 RFE：把 SR[5:2] 的中断栈移回 SR[3:0]，
+        // 恢复 IEc / KUc / IEp / KUp（否则异常一次后中断使能会丢失）。
+        let sr = cpu.cop0.sr;
+        cpu.cop0.sr = (sr & !0x0F) | ((sr >> 2) & 0x0F);
         let epc = cpu.cop0.epc;
         cpu.pc = epc;
         cpu.next_pc = epc.wrapping_add(4);
@@ -1358,6 +1699,9 @@ impl System {
         self.cpu.regs[28] = self.bus.entry_gp;
         self.cpu.regs[29] = self.bus.entry_sp;
         self.cpu.regs[30] = self.bus.entry_sp;
+        // 真实 BIOS 把控制权交给游戏时内核已打开中断（IEc=1）并允许硬件中断线（IM2=1）；
+        // 游戏启动代码通常用 mfc0/or/mtc0 只置位 CU2，依赖原有 IEc 保留。
+        self.cpu.cop0.sr = 0x0000_0401;
     }
 
     /// 复位（保留已载入的 EXE 内存内容？清空 RAM 后重新载入由上层负责；
@@ -1367,6 +1711,7 @@ impl System {
         self.cpu.regs[28] = self.bus.entry_gp;
         self.cpu.regs[29] = self.bus.entry_sp;
         self.cpu.regs[30] = self.bus.entry_sp;
+        self.cpu.cop0.sr = 0x0000_0401;
         let ram_backup = std::mem::take(&mut self.bus.ram);
         self.bus.reset_state();
         self.bus.ram = ram_backup;
@@ -1378,6 +1723,9 @@ impl System {
         }
         let before = self.cpu.cycles;
         self.cpu.step(&mut self.bus);
+        if let Some(ra) = self.bus.pending_ra_restore.take() {
+            self.cpu.regs[31] = ra;
+        }
         let delta = (self.cpu.cycles - before) as u32;
         if delta > 0 {
             self.bus.tick(delta);
@@ -1473,6 +1821,16 @@ impl System {
         self.bus.gpu.save(&mut w);
         self.bus.spu.save(&mut w);
         self.bus.cdrom.save(&mut w);
+        // HookEntryInt 与中断上下文
+        w.u32(self.bus.hook_addr);
+        w.bool(self.bus.in_hook);
+        for r in self.bus.saved_regs {
+            w.u32(r);
+        }
+        w.u32(self.bus.saved_pc);
+        w.u32(self.bus.saved_sr);
+        w.u32(self.bus.saved_hi);
+        w.u32(self.bus.saved_lo);
         Ok(w.into_inner())
     }
 
@@ -1553,6 +1911,16 @@ impl System {
         self.bus.gpu.load(&mut r)?;
         self.bus.spu.load(&mut r)?;
         self.bus.cdrom.load(&mut r)?;
+        self.bus.hook_addr = r.u32()?;
+        self.bus.in_hook = r.bool()?;
+        for reg in self.bus.saved_regs.iter_mut() {
+            *reg = r.u32()?;
+        }
+        self.bus.saved_pc = r.u32()?;
+        self.bus.saved_sr = r.u32()?;
+        self.bus.saved_hi = r.u32()?;
+        self.bus.saved_lo = r.u32()?;
+        self.bus.pending_ra_restore = None;
         Ok(())
     }
 }

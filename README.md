@@ -119,7 +119,7 @@ CoreMemoEmulator/
 | SPU | 24 声道 ADPCM 解码 + ADSR 包络、音量/音高/起始地址/循环、512KB SPU RAM、传输地址/数据端口（0x1A6/0x1A8，2 字节步进）、主音量与混响/静音、44.1 kHz 立体声输出（每帧 735 立体声帧） |
 | CD-ROM / 光盘 | 1F801800–1F801803 bank 切换；ISO9660 解析（PVD 扇区 16、根目录、`SYSTEM.CNF` 的 `BOOT = cdrom:\PSX.EXE;1` 自动定位启动可执行文件），支持 `.iso` / `.img` / `.bin` / `.cue`（原始 2352 扇区）；直接载入 PS-X EXE（`.exe` / 带 `PS-X EXE` 头的镜像） |
 | 总线 / DMA / 定时器 | 2MB 主 RAM、1KB scratchpad、BIOS ROM 区、KSEG0/KSEG1 映射、内存控制寄存器；DMA 通道 2（GPU，含链表模式）、3（CD-ROM）、4（SPU）、6（OTC）及 DICR 中断；3 个定时器（dotclock / hblank / sysclk，模式与目标中断）；手柄 SIO（`01 42 00 00 00` → `41 5A lo hi`，低有效按钮字） |
-| HLE BIOS | 不依赖真实 BIOS 镜像：A0 向量（`open`/`lseek`/`read`/`write`/`close`、`putchar`/`puts`/`printf`、`memcpy` 等内存函数、`InitHeap`、`FlushCache`、`exit`）、B0 向量（事件、`InitPAD`/`StartPAD`/`StopPAD`）、C0 向量（`ChangeClearRCnt`）、异常向量 0x80/0x180（中断清 pending、syscall 跳过）；未映射访问与异常风暴保护 |
+| HLE BIOS | 不依赖真实 BIOS 镜像：A0 向量（文件、`putchar`/`puts`/`printf`、字符串 / `mem*` 系列、`setjmp`/`longjmp`、`InitHeap`、`FlushCache`、`exit`）、B0 向量（事件、`InitPAD2`/`StartPAD2`/`StopPAD2`、CARD 初始化、文件/控制台别名）、C0 向量（`ChangeClearRCnt`）；`HookEntryInt` 中断钩子、`SYSCALL` 临界区（SR IE 栈）、异常向量 0x80/0x180（RFE 恢复 / 自动确认）；未映射访问与异常风暴保护 |
 | 输入 | 统一按键位映射：A→✕、B→○、X→□、Y→△、方向键、SELECT/START、L1/R1/L2/R2/L3/R3（低有效按钮字）；支持 4 个玩家槽（当前读取 P1） |
 | 存档 | 即时存档 magic `CPS1`（CPU/COP0/GTE、RAM/scratch、GPU、SPU、CD-ROM、定时器、DMA、手柄、IRQ 等全部状态，约 3.6 MB） |
 
