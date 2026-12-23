@@ -8,8 +8,18 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// 单个 ROM 文件大小上限（防止误导入超大文件）。
+/// 单个卡带 / 街机 ROM 文件大小上限（防止误导入超大文件）。
 pub const MAX_ROM_BYTES: u64 = 64 * 1024 * 1024;
+/// PS 光盘镜像上限：原始 2352 字节/扇区的 .bin/.img 单张可达 700MB 以上，放宽到 2 GiB。
+pub const MAX_DISC_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// 按核心返回允许导入的最大 ROM 字节数。
+pub fn max_rom_bytes_for(core_id: i32) -> u64 {
+    match core_id {
+        2 => MAX_DISC_BYTES, // PlayStation 光盘镜像
+        _ => MAX_ROM_BYTES,
+    }
+}
 
 /// 数据目录布局：`文档/CoreMemoEmulator/{roms,states,saves}`。
 #[derive(Clone, Debug)]
@@ -142,8 +152,14 @@ pub fn import_rom(paths: &Paths, source: &Path) -> Result<PathBuf, String> {
     }
     let entry = entry_for_path(source)
         .ok_or_else(|| format!("不支持的文件类型：{}", source.display()))?;
-    if meta.len() > MAX_ROM_BYTES {
-        return Err(format!("文件过大（{}）", human_size(meta.len())));
+    let limit = max_rom_bytes_for(entry.core.id);
+    if meta.len() > limit {
+        return Err(format!(
+            "文件过大（{}，{} 上限 {}）",
+            human_size(meta.len()),
+            entry.core.short_name,
+            human_size(limit)
+        ));
     }
     let dest = paths.roms.join(&entry.file_name);
     let same = match (fs::canonicalize(source), fs::canonicalize(&dest)) {
@@ -209,13 +225,16 @@ pub fn rom_key(stem: &str) -> String {
 pub fn human_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
     let b = bytes as f64;
     if b < KB {
         format!("{bytes} B")
     } else if b < MB {
         format!("{:.1} KB", b / KB)
-    } else {
+    } else if b < GB {
         format!("{:.2} MB", b / MB)
+    } else {
+        format!("{:.2} GB", b / GB)
     }
 }
 
@@ -481,6 +500,16 @@ mod tests {
         assert_eq!(human_size(512), "512 B");
         assert_eq!(human_size(40960), "40.0 KB");
         assert_eq!(human_size(3 * 1024 * 1024), "3.00 MB");
+        assert_eq!(human_size(2 * 1024 * 1024 * 1024), "2.00 GB");
+    }
+
+    #[test]
+    fn max_rom_size_allows_ps_discs() {
+        // 原始 2352 字节/扇区的 .img 光盘镜像可达 200MB 以上，必须允许导入
+        assert_eq!(max_rom_bytes_for(2), MAX_DISC_BYTES);
+        assert!(218_162_112 <= max_rom_bytes_for(2));
+        assert_eq!(max_rom_bytes_for(1), MAX_ROM_BYTES);
+        assert_eq!(max_rom_bytes_for(4), MAX_ROM_BYTES);
     }
 
     #[test]
