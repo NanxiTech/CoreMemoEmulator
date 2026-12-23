@@ -234,7 +234,7 @@ impl CdRom {
             response_fifo: VecDeque::new(),
             irq_queue: VecDeque::new(),
             current_irq: 0,
-            irq_enable: 0,
+            irq_enable: 0x1F,
             status: 0x02,
             mode: 0x20,
             sector: 0,

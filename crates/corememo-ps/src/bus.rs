@@ -1596,27 +1596,34 @@ impl Bus for BusState {
             cpu.cop0.epc = cpu.cop0.epc.wrapping_add(4);
         }
         if code == 8 {
-            // SYSCALL：PSX 内核用它实现 EnterCriticalSection(a0=1) / ExitCriticalSection(a0=2)，
-            // 通过 COP0 SR 的 IE 栈（IEc/IEp/IEo = bit0/2/4）开关中断，不经过 HookEntryInt。
+            let func = cpu.reg(4);
+            // PSX BIOS SYSCALL（见 psx-spx「SYS-Functions」）：
+            //   SYS(01h) EnterCriticalSection：清 SR Bit2 与 Bit10（禁用中断），
+            //            若两者原本都为 1 则返回 1，否则返回 0；
+            //   SYS(02h) ExitCriticalSection ：置 SR Bit2 与 Bit10（启用中断），无返回值。
+            // 操作对象是异常态 SR（Cpu::exception 已把 IE/KU 栈压入 bit0..5）；
+            // 从 syscall 返回时 Bit2 被复制到 Bit0（等价于 rfe：SR[5:2] -> SR[3:0]）。
             let shifted = cpu.cop0.sr;
-            let pre = (shifted & !0x3F) | ((shifted >> 2) & 0x0F);
-            let new_sr = match cpu.reg(4) {
-                1 => (pre & !0x15) | ((pre & 0x05) << 2), // EnterCriticalSection
-                2 => (pre & !0x15) | ((pre >> 2) & 0x05), // ExitCriticalSection
-                _ => pre,
+            let both_set = (shifted & 0x404) == 0x404;
+            let patched = match func {
+                1 => shifted & !0x404, // Enter：清 bit2/bit10
+                2 => shifted | 0x404,  // Exit ：置 bit2/bit10
+                _ => shifted,
             };
-            cpu.cop0.sr = new_sr;
-            let epc = cpu.cop0.epc.wrapping_add(4);
+            cpu.cop0.sr = (patched & !0x0F) | ((patched >> 2) & 0x0F);
+            if func == 1 {
+                cpu.set_reg(2, u32::from(both_set));
+            }
+            // 开头 `if code != 0` 已将 epc 指向 syscall 的下一条指令，这里不能再 +4。
+            let epc = cpu.cop0.epc;
             cpu.pc = epc;
             cpu.next_pc = epc.wrapping_add(4);
             cpu.in_delay_slot = false;
             return true;
         }
         if self.hook_addr != 0 {
-            // BIOS 内核的 VBlank/定时器中断在进入 hook 前已自动确认；
-            // CD-ROM 中断保留给游戏自己的 hook 中断分发器处理。
-            let auto_ack = self.irq_stat & self.irq_mask & !(1 << 2);
-            self.irq_stat &= !auto_ack;
+            // 保留 I_STAT 给游戏的 hook 中断分发器读取（它据此判断中断来源并自行确认，
+            // 例如 Sony libcd 的 CdromIoIrqFunc / VSync 分发器会读 0x1F801070/74 并写回确认）。
             // HookEntryInt：保存被中断的上下文，按 jmp_buf 恢复 hook 上下文并跳转，
             // 由游戏的 hook 代码处理中断后调用 ReturnFromException（B0 17h）返回。
             self.saved_regs = cpu.regs;
@@ -2080,5 +2087,67 @@ mod tests {
         sys.step_cpu();
         assert_eq!(sys.cpu.pc, 0x8001_0000);
         assert_eq!(sys.bus.irq_stat & 1, 0);
+    }
+
+    #[test]
+    fn syscall_critical_section_toggles_irq() {
+        // SYS(01h) EnterCriticalSection 清 SR bit2/bit10（禁中断），
+        // SYS(02h) ExitCriticalSection 置 SR bit2/bit10（开中断），见 psx-spx。
+        // 商业 Sony libcd 启动时先 Exit 以打开中断，若语义写反会导致中断永久关闭而黑屏。
+        let mut sys = System::new();
+        let code = [
+            0x2404_0001, // addiu a0, zero, 1   (EnterCriticalSection)
+            0x0000_000C, // syscall
+            0x2404_0002, // addiu a0, zero, 2   (ExitCriticalSection)
+            0x0000_000C, // syscall
+            0x1000_FFFB, // b -5 (loop)
+            0x0000_0000, // nop
+        ];
+        let exe = make_exe(&code, 0x8001_0000);
+        sys.load_exe(&exe).unwrap();
+        sys.cpu.cop0.sr = 0x4000_0401; // bit30, IM2(bit10), IEc(bit0)
+
+        // 执行 addiu a0,1 + syscall + HLE 异常处理
+        for _ in 0..3 {
+            sys.step_cpu();
+        }
+        assert_eq!(sys.cpu.cop0.sr & 0x401, 0, "Enter 后 IEc(bit0)/IM2(bit10) 应清零");
+        assert_eq!(sys.cpu.reg(2), 1, "Enter 前两者均为 1，应返回 1");
+
+        // 执行 addiu a0,2 + syscall + HLE 异常处理
+        for _ in 0..3 {
+            sys.step_cpu();
+        }
+        assert_eq!(sys.cpu.cop0.sr & 0x401, 0x401, "Exit 后 IEc(bit0)/IM2(bit10) 应恢复");
+    }
+
+    #[test]
+    fn cdrom_irq_enable_defaults_to_all() {
+        // HLE BIOS 已完成 CD-ROM 初始化（HINTMSK=0x1F），游戏直接发 Getstat 才能收到 IRQ2。
+        // 若默认为 0，CD-ROM 中断线永不拉高，商业游戏会卡在等待中断。
+        let mut sys = System::new();
+        sys.bus.cdrom.write8(0, 0); // 选择 index 0（HINTMSK 在 index 0 的 off3 读取）
+        assert_eq!(sys.bus.cdrom.read8(3) & 0x1F, 0x1F, "HINTMSK 默认全使能");
+    }
+
+    #[test]
+    fn hook_irq_preserves_i_stat_for_game_dispatcher() {
+        // Sony libcd 的 HookEntryInt 回调会读 I_STAT(0x1F801070) 判断中断来源并自行确认；
+        // HLE 在切入 hook 前不能预先清除已挂起的中断位。
+        let mut sys = System::new();
+        sys.bus.hook_addr = 0x0003_0000;
+        // jmp_buf：ra=0x80020000, sp=0x801FF000, 其余 0
+        sys.bus.write32(0x0003_0000, 0x8002_0000);
+        sys.bus.write32(0x0003_0004, 0x801F_F000);
+        sys.cpu.cop0.sr = 0x0040_0401; // BEV, IM2, IE
+        sys.cpu.cop0.cause = 0x0400; // IP2 (CD-ROM)
+        sys.bus.irq_mask = 1 << 2;
+        sys.bus.irq_stat = 1 << 2;
+        // 触发中断异常并进入 HLE
+        sys.step_cpu();
+        assert_eq!(sys.cpu.last_exception, Some(0));
+        sys.step_cpu();
+        assert!(sys.bus.in_hook, "应切入游戏 hook");
+        assert_ne!(sys.bus.irq_stat & (1 << 2), 0, "I_STAT 中断位应保留给游戏分发器");
     }
 }
